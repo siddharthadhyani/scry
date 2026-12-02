@@ -228,5 +228,122 @@ class HeadersTests(TempTree):
         self.assertIn("no HTTP status line", err)
 
 
+class PermsTests(TempTree):
+    def test_prints_bare_hosts(self):
+        code, out, err = run("perms", "example.com", "--limit", 2)
+        self.assertEqual(code, 0)
+        self.assertEqual(len([l for l in out.splitlines() if l]), 2)
+        self.assertIn("none were resolved", err)
+
+    def test_rejects_a_url(self):
+        code, _, err = run("perms", "https://example.com")
+        self.assertEqual(code, 2)
+        self.assertIn("bare domain", err)
+
+    def test_wordlist_and_numbers(self):
+        words = self.write("words.txt", "dev\n")
+        _, out, _ = run("perms", "example.com", "--words", words, "--numbers", 1)
+        self.assertIn("dev1.example.com", out)
+
+    def test_json_output(self):
+        _, out, _ = run("perms", "example.com", "--limit", 3, "--json")
+        payload = json.loads(out)
+        self.assertEqual(payload["count"], 3)
+        self.assertEqual(len(payload["hosts"]), 3)
+
+    def test_missing_wordlist_is_an_error(self):
+        code, _, _ = run("perms", "example.com", "--words", self.root / "nope.txt")
+        self.assertEqual(code, 2)
+
+
+class DecodeTests(TempTree):
+    def test_base64(self):
+        code, out, err = run("decode", "aGVsbG8gd29ybGQ=")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "hello world")
+        self.assertIn("base64", err)
+
+    def test_json_payload_includes_steps(self):
+        _, out, _ = run("decode", "aGVsbG8=", "--json")
+        payload = json.loads(out)
+        self.assertEqual(payload["decoded"], "hello")
+        self.assertEqual(payload["steps"], ["base64"])
+
+    def test_jwt_mode(self):
+        code, out, err = run(
+            "decode",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig",
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("\"sub\"", out)
+        self.assertIn("signature not verified", err)
+
+    def test_plain_text_is_returned_unchanged(self):
+        code, out, err = run("decode", "plain words")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "plain words")
+        self.assertIn("no known encoding", err)
+
+    def test_empty_value_is_an_error(self):
+        code, _, _ = run("decode", "   ")
+        self.assertEqual(code, 2)
+
+
+class HashidTests(TempTree):
+    def test_known_hash(self):
+        code, out, _ = run("hashid", "5f4dcc3b5aa765d61d8327deb882cf99")
+        self.assertEqual(code, 0)
+        self.assertIn("MD5", out)
+
+    def test_unrecognised_value_exits_one(self):
+        code, out, _ = run("hashid", "definitely not a hash")
+        self.assertEqual(code, 1)
+        self.assertIn("no known hash shape", out)
+
+    def test_json_shape(self):
+        _, out, _ = run("hashid", "$2b$12$abcdefghijklmnopqrstuv", "--json")
+        payload = json.loads(out)
+        self.assertEqual(payload["candidates"][0]["name"], "bcrypt")
+
+
+class SnapshotTests(TempTree):
+    def snapshots(self, before_urls, after_urls):
+        self.write("before/a.html", " ".join(before_urls))
+        self.write("after/a.html", " ".join(after_urls))
+        before = self.root / "before.json"
+        after = self.root / "after.json"
+        run("extract", self.root / "before", "--save", before, "--target", "example.com")
+        run("extract", self.root / "after", "--save", after, "--target", "example.com")
+        return before, after
+
+    def test_reports_added_and_removed(self):
+        before, after = self.snapshots(
+            ["https://example.com/a", "https://example.com/b"],
+            ["https://example.com/b", "https://example.com/c"],
+        )
+        code, out, _ = run("snapshot", "diff", before, after)
+        self.assertEqual(code, 0)
+        self.assertIn("+ https://example.com/c", out)
+        self.assertIn("- https://example.com/a", out)
+
+    def test_fail_on_change_gate(self):
+        before, after = self.snapshots(
+            ["https://example.com/a"], ["https://example.com/a", "https://example.com/b"]
+        )
+        code, _, _ = run("snapshot", "diff", before, after, "--fail-on-change")
+        self.assertEqual(code, 1)
+
+    def test_no_change_does_not_gate(self):
+        before, after = self.snapshots(["https://example.com/a"], ["https://example.com/a"])
+        code, out, _ = run("snapshot", "diff", before, after, "--fail-on-change")
+        self.assertEqual(code, 0)
+        self.assertIn("no change", out)
+
+    def test_missing_snapshot_is_an_error(self):
+        code, _, err = run("snapshot", "diff", self.root / "a.json", self.root / "b.json")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read snapshot", err)
+
+
 if __name__ == "__main__":
     unittest.main()
