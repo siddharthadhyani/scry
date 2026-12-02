@@ -2,7 +2,7 @@ import unittest
 
 import _path  # noqa: F401
 
-from scry.headers import audit, grade_for, parse_raw_response
+from scry.headers import audit, audit_response, grade_for, parse_cookie, parse_raw_response
 
 GOOD = {
     "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
@@ -46,6 +46,63 @@ class ParseTests(unittest.TestCase):
     def test_missing_status_line_is_an_error(self):
         with self.assertRaises(ValueError):
             parse_raw_response("just some text")
+
+
+class CookieTests(unittest.TestCase):
+    def test_parse_cookie_attributes(self):
+        name, attrs = parse_cookie("sid=abc; Path=/; Secure; HttpOnly; SameSite=Lax")
+        self.assertEqual(name, "sid")
+        self.assertEqual(attrs["samesite"], "Lax")
+        self.assertIn("httponly", attrs)
+
+    def cookies(self, *set_cookies):
+        raw = "HTTP/1.1 200 OK\n" + "".join(f"Set-Cookie: {c}\n" for c in set_cookies) + "\n"
+        return audit_response(parse_raw_response(raw))
+
+    def test_session_cookie_without_httponly_fails(self):
+        result = self.cookies("session_id=abc; Secure; SameSite=Lax")
+        ids = {c.id: c for c in result.checks}
+        self.assertEqual(ids["cookie-httponly-session"].status, "fail")
+
+    def test_non_session_cookie_without_httponly_only_warns(self):
+        result = self.cookies("theme=dark; Secure; SameSite=Lax")
+        ids = {c.id: c for c in result.checks}
+        self.assertEqual(ids["cookie-httponly"].status, "warn")
+
+    def test_samesite_none_without_secure_fails(self):
+        result = self.cookies("tracker=1; SameSite=None; HttpOnly; Secure; Secure")
+        # Secure present -> not the None-without-Secure case
+        self.assertNotIn("cookie-samesite-none", {c.id for c in result.checks})
+
+        result = self.cookies("tracker=1; SameSite=None; HttpOnly")
+        ids = {c.id: c for c in result.checks}
+        self.assertIn("cookie-samesite-none", ids)
+        self.assertEqual(ids["cookie-samesite-none"].status, "fail")
+
+    def test_problems_are_aggregated_not_repeated(self):
+        result = self.cookies(
+            "a=1; HttpOnly", "b=2; HttpOnly", "c=3; HttpOnly", "d=4; HttpOnly"
+        )
+        secure_checks = [c for c in result.checks if c.id == "cookie-secure"]
+        self.assertEqual(len(secure_checks), 1)
+        self.assertIn("a, b, c, d", secure_checks[0].detail)
+
+
+class BannerTests(unittest.TestCase):
+    def test_versioned_server_header_warns(self):
+        headers = dict(GOOD, **{"server": "nginx/1.18.0"})
+        result = audit(headers)
+        self.assertIn("version-banner", {c.id for c in result.checks})
+
+    def test_unversioned_server_header_is_left_alone(self):
+        headers = dict(GOOD, **{"server": "nginx"})
+        self.assertNotIn("version-banner", {c.id for c in audit(headers).checks})
+
+    def test_debug_token_is_a_failure(self):
+        headers = dict(GOOD, **{"x-debug-token": "abc123"})
+        result = audit(headers)
+        debug = next(c for c in result.checks if c.id == "debug-header")
+        self.assertEqual(debug.status, "fail")
 
 
 class GradeTests(unittest.TestCase):

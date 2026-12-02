@@ -20,7 +20,9 @@ __all__ = [
     "Check",
     "RawResponse",
     "audit",
+    "audit_response",
     "grade_for",
+    "parse_cookie",
     "parse_raw_response",
 ]
 
@@ -297,6 +299,189 @@ def _referrer_check(value: Optional[str]) -> Check:
     )
 
 
+#: Cookie names that carry a session or a credential. Losing these to script
+#: is account takeover, so the check is stricter for them.
+SESSION_COOKIE_HINTS = (
+    "session",
+    "sess",
+    "sid",
+    "auth",
+    "token",
+    "jwt",
+    "remember",
+    "login",
+    "csrf",
+)
+
+
+def _is_session_cookie(name: str) -> bool:
+    low = name.lower()
+    return any(hint in low for hint in SESSION_COOKIE_HINTS)
+
+
+def parse_cookie(set_cookie: str) -> Tuple[str, Dict[str, str]]:
+    """Split a Set-Cookie value into ``(name, attributes)``.
+
+    Attribute keys are lowercased and flag attributes map to ``""``.
+    """
+    parts = [p.strip() for p in set_cookie.split(";") if p.strip()]
+    if not parts:
+        return "", {}
+    name = parts[0].split("=", 1)[0].strip()
+    attrs: Dict[str, str] = {}
+    for part in parts[1:]:
+        key, _, value = part.partition("=")
+        attrs[key.strip().lower()] = value.strip()
+    return name, attrs
+
+
+def _cookie_checks(set_cookies: Sequence[str]) -> List[Check]:
+    """Aggregate cookie problems by issue, not by cookie.
+
+    A page that sets forty cookies should produce at most a handful of checks;
+    per-cookie rows bury the one that matters.
+    """
+    if not set_cookies:
+        return []
+    no_httponly_session: List[str] = []
+    no_httponly_other: List[str] = []
+    no_secure: List[str] = []
+    no_samesite: List[str] = []
+    none_without_secure: List[str] = []
+
+    for raw in set_cookies:
+        name, attrs = parse_cookie(raw)
+        if not name:
+            continue
+        if "httponly" not in attrs:
+            (no_httponly_session if _is_session_cookie(name) else no_httponly_other).append(name)
+        if "secure" not in attrs:
+            no_secure.append(name)
+        samesite = attrs.get("samesite", "")
+        if not samesite:
+            no_samesite.append(name)
+        elif samesite.lower() == "none" and "secure" not in attrs:
+            none_without_secure.append(name)
+
+    checks: List[Check] = []
+    if no_httponly_session:
+        checks.append(
+            Check(
+                id="cookie-httponly-session",
+                title="Session cookie readable by script",
+                status="fail",
+                severity="high",
+                detail="Missing HttpOnly on: " + ", ".join(sorted(no_httponly_session)[:8]),
+                advice="Add HttpOnly to every cookie that carries a session or token.",
+            )
+        )
+    if no_httponly_other:
+        checks.append(
+            Check(
+                id="cookie-httponly",
+                title="Cookie without HttpOnly",
+                status="warn",
+                severity="low",
+                detail="Missing HttpOnly on: " + ", ".join(sorted(no_httponly_other)[:8]),
+                advice="Default to HttpOnly; drop it only for cookies the client must read.",
+            )
+        )
+    if no_secure:
+        checks.append(
+            Check(
+                id="cookie-secure",
+                title="Cookie without Secure",
+                status="warn",
+                severity="medium",
+                detail="Sent over plain http: " + ", ".join(sorted(no_secure)[:8]),
+                advice="Add Secure and serve the host over https only.",
+            )
+        )
+    if none_without_secure:
+        checks.append(
+            Check(
+                id="cookie-samesite-none",
+                title="SameSite=None without Secure",
+                status="fail",
+                severity="medium",
+                detail="Browser will reject: " + ", ".join(sorted(none_without_secure)[:8]),
+                advice="SameSite=None requires Secure, or the cookie is silently dropped.",
+            )
+        )
+    if no_samesite:
+        checks.append(
+            Check(
+                id="cookie-samesite",
+                title="Cookie without SameSite",
+                status="warn",
+                severity="low",
+                detail="Relies on browser default (Lax): " + ", ".join(sorted(no_samesite)[:8]),
+                advice="Set SameSite=Lax explicitly; the default differs across browsers.",
+            )
+        )
+    return checks
+
+
+#: Headers that name software or, worse, a version number. Fingerprinting is
+#: the first step of matching a target to a known CVE.
+BANNER_HEADERS = (
+    "server",
+    "x-powered-by",
+    "x-aspnet-version",
+    "x-aspnetmvc-version",
+    "x-generator",
+    "x-drupal-cache",
+    "x-varnish",
+    "via",
+)
+
+#: Headers that should never appear in a production response at all.
+DEBUG_HEADERS = (
+    "x-debug-token",
+    "x-debug-token-link",
+    "x-php-debug",
+    "x-backend-server",
+    "x-runtime",
+)
+
+
+def _banner_checks(lowered: Mapping[str, str]) -> List[Check]:
+    checks: List[Check] = []
+    noisy = []
+    for name in BANNER_HEADERS:
+        value = lowered.get(name)
+        if not value:
+            continue
+        # "nginx" is fine; "nginx/1.18.0" tells an attacker which CVE to try.
+        if re.search(r"\d+\.\d+", value) or name in ("x-powered-by", "x-aspnet-version"):
+            noisy.append(f"{name}: {value}")
+    if noisy:
+        checks.append(
+            Check(
+                id="version-banner",
+                title="Software version disclosed",
+                status="warn",
+                severity="low",
+                detail="; ".join(sorted(noisy)[:6]),
+                advice="Strip version tokens in the reverse proxy (server_tokens off) and drop X-Powered-By.",
+            )
+        )
+
+    debug = [name for name in DEBUG_HEADERS if lowered.get(name)]
+    if debug:
+        checks.append(
+            Check(
+                id="debug-header",
+                title="Debug header left enabled",
+                status="fail",
+                severity="high",
+                detail="Present: " + ", ".join(sorted(debug)),
+                advice="Disable the profiler/debug toolbar in production.",
+            )
+        )
+    return checks
+
+
 def audit(headers: Mapping[str, str]) -> Audit:
     """Run every header check against a lowercase-keyed header mapping."""
     lowered = {k.lower(): v for k, v in headers.items()}
@@ -307,8 +492,19 @@ def audit(headers: Mapping[str, str]) -> Audit:
         _nosniff_check(lowered.get("x-content-type-options")),
         _frame_check(lowered.get("x-frame-options"), csp),
         _referrer_check(lowered.get("referrer-policy")),
+        *_banner_checks(lowered),
     ]
     return finalize(checks)
+
+
+def audit_response(response: RawResponse) -> Audit:
+    """Audit a parsed response, including its cookies."""
+    lowered = {
+        name: ", ".join(values) for name, values in response.headers.items()
+    }
+    result = audit(lowered)
+    result.checks.extend(_cookie_checks(response.get_all("set-cookie")))
+    return finalize(result.checks)
 
 
 def finalize(checks: Sequence[Check]) -> Audit:
