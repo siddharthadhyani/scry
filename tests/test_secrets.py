@@ -87,6 +87,17 @@ class RuleMatchTests(unittest.TestCase):
         (f,) = self.scan("conn = 'https://deploy:hunter2hunter2@ci.example.net/hook'")
         self.assertEqual(f.rule_id, "basic-auth-url")
 
+    def test_password_capture_is_fully_masked(self):
+        (f,) = self.scan("postgres://reporter:hunter2hunter2@db.internal/x")
+        self.assertEqual(f.rule_id, "db-connection-string")
+        self.assertEqual(f.preview, "…")
+        self.assertNotIn("hunter", f.preview)
+
+    def test_a_url_claimed_by_the_db_rule_is_not_reported_twice(self):
+        findings = self.scan("mysql://svc:p4ssw0rd-value@db.internal/app")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].rule_id, "db-connection-string")
+
     def test_line_numbers_are_one_based(self):
         text = "line one\nline two\nKEY=AKIAZ7Q2LMN4PQRSTUVW\n"
         (f,) = self.scan(text)

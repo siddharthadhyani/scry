@@ -46,6 +46,9 @@ class Rule:
     severity: str
     entropy_min: float = 0.0
     group: int = 0
+    #: "partial" keeps a head and tail for recognition; "full" masks entirely,
+    #: used when the captured group is a password rather than a token.
+    redaction: str = "partial"
 
     def __post_init__(self) -> None:
         if self.severity not in SEVERITIES:
@@ -250,13 +253,15 @@ BUILTIN_RULES: Tuple[Rule, ...] = (
         severity="medium",
     ),
     Rule(
-        id="basic-auth-url",
-        name="Credentials embedded in a URL",
+        id="db-connection-string",
+        name="Database connection string with password",
         pattern=re.compile(
-            r"""\b[a-z][a-z0-9+.\-]*://[^\s/:@"'<>]{2,64}:[^\s/@"'<>]{3,128}@""",
+            r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^\s:@/]{1,64}:([^\s@/]{3,128})@",
             re.I,
         ),
         severity="high",
+        group=1,
+        redaction="full",
     ),
     Rule(
         id="bearer-token",
@@ -267,14 +272,13 @@ BUILTIN_RULES: Tuple[Rule, ...] = (
         entropy_min=3.2,
     ),
     Rule(
-        id="db-connection-string",
-        name="Database connection string with password",
+        id="basic-auth-url",
+        name="Credentials embedded in a URL",
         pattern=re.compile(
-            r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^\s:@/]{1,64}:([^\s@/]{3,128})@",
+            r"""\b[a-z][a-z0-9+.\-]*://[^\s/:@"'<>]{2,64}:[^\s/@"'<>]{3,128}@""",
             re.I,
         ),
         severity="high",
-        group=1,
     ),
     GENERIC_RULE,
 )
@@ -346,6 +350,7 @@ def scan_text(
     found: List[Finding] = []
     seen: set = set()
     seen_values: set = set()
+    reported_spans: List[Tuple[int, int]] = []
     ignore = {v.lower() for v in load_keywords()["ignore_values"]}
     for rule in rules:
         for match in rule.pattern.finditer(text):
@@ -363,8 +368,14 @@ def scan_text(
             # the first rule that claimed it, instead of two rows for one string.
             if key in seen or value in seen_values:
                 continue
+            # A database URL is also a URL with credentials in it. Once any rule
+            # has claimed a span, later rules stay out of it.
+            start, end = match.span(rule.group)
+            if any(start < taken_end and taken_start < end for taken_start, taken_end in reported_spans):
+                continue
             seen.add(key)
             seen_values.add(value)
+            reported_spans.append((start, end))
             found.append(
                 Finding(
                     rule_id=rule.id,
@@ -372,7 +383,7 @@ def scan_text(
                     severity=rule.severity,
                     path=path,
                     line=_line_of(text, match.start(rule.group)),
-                    preview=redact(value),
+                    preview=redact(value) if rule.redaction != "full" else "…",
                     entropy=entropy,
                 )
             )
