@@ -93,7 +93,7 @@ asset owner to confirm.
 ## 6. Decode what you cannot read
 
 ```sh
-scry decode "$(head -c 40 examples/leaky-config.json | tail -c 0)"
+scry decode 'aGVsbG8gd29ybGQ='
 scry decode 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig' --jwt
 ```
 
