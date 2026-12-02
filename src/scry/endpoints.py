@@ -155,7 +155,10 @@ def normalize_url(url: str, drop_tracking: bool = True) -> str:
     if drop_tracking:
         pairs = [(k, v) for k, v in pairs if k.lower() not in TRACKING_PARAMS]
     pairs.sort(key=lambda kv: (kv[0], kv[1]))
-    return urlunsplit((scheme, netloc, path, urlencode(pairs), ""))
+    # Keep sub-delimiters readable: "fields=email,role" beats "email%2Crole" in
+    # a report, and both are the same URL to the server.
+    query = urlencode(pairs, safe=",:@!$'()*+/")
+    return urlunsplit((scheme, netloc, path, query, ""))
 
 
 def is_static(url: str) -> bool:
