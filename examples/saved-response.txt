@@ -1,0 +1,17 @@
+HTTP/1.1 200 OK
+Date: Tue, 01 Dec 2026 10:11:12 GMT
+Content-Type: text/html; charset=utf-8
+Server: nginx/1.18.0
+X-Powered-By: PHP/8.1.2
+Set-Cookie: session_id=8f14e45fceea167a5a36dedd4bea2543; Path=/; Secure
+Set-Cookie: theme=dark; Path=/
+Access-Control-Allow-Origin: *
+Referrer-Policy: unsafe-url
+
+<!doctype html>
+<html>
+  <head><title>Example portal</title></head>
+  <body>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

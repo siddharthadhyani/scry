@@ -1,0 +1,19 @@
+GET /dashboard HTTP/1.1
+Host: portal.example.com
+
+HTTP/1.1 200 OK
+Content-Type: text/html
+
+<!doctype html>
+<script src="/static/app.js"></script>
+<script>
+  // Routes written as string literals, which is how an SPA names its own API.
+  fetch('/api/v1/me?fields=email,role')
+  fetch('/api/v1/orders?page=1&per_page=25')
+  fetch('/api/v1/invoices/INV-1042?expand=lines')
+  const health = 'https://status.example.com/api/healthz'
+  const cdn = 'https://cdn.example.com/assets/logo.png'
+
+  // A stale staging link left in a comment.
+  // TODO remove: https://staging.example.com/admin/debug?verbose=1
+</script>

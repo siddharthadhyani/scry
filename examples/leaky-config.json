@@ -1,0 +1,9 @@
+{
+  "_comment": "Synthetic sample. None of these credentials are real or usable.",
+  "service": "billing-exporter",
+  "client_secret": "Zq8vN2rT5wY7pL1sK4mB9xD3",
+  "webhook_url": "https://deploy:5up3r-s3cret-value@hooks.internal.example.com/ingest",
+  "database": "postgres://reporter:hunter2hunter2@db.internal.example.com:5432/reports",
+  "session_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzdmMtc2NyeSIsInJvbGUiOiJhZG1pbiJ9.c2lnbmF0dXJlLXBsYWNlaG9sZGVy",
+  "user_type": "undefined"
+}

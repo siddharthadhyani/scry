@@ -1,0 +1,4 @@
+# Engagement scope — one rule per line.
+# Everything not matched here is dropped and counted.
+.example.com
+!admin.example.com
