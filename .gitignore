@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Test / coverage artefacts
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Tool output — scry writes reports here by default
+out/
+*.snapshot.json
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
