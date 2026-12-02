@@ -21,7 +21,7 @@ from .perms import load_wordlist, permute, validate_domain
 from .headers import audit_response, parse_raw_response
 from .report import kv_block, table, to_json, to_markdown_table
 from .scope import Scope
-from .secrets import Finding, scan_corpus
+from .secrets import BUILTIN_RULES, Finding, load_rules, scan_corpus
 from .snapshot import Snapshot, diff as diff_snapshots, load_snapshot, save_snapshot
 
 EXIT_OK = 0
@@ -100,7 +100,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="exit 1 when a finding at or above this severity is present (default: high)",
     )
     p_secrets.add_argument("--markdown", action="store_true", help="emit a Markdown table")
+    p_secrets.add_argument(
+        "--rules", metavar="FILE", help="extra detection rules as JSON (checked before built-ins)"
+    )
     p_secrets.set_defaults(func=cmd_secrets)
+
+    p_rules = flags(sub.add_parser("rules", help="list the built-in detection rules"))
+    p_rules.set_defaults(func=cmd_rules)
 
     p_headers = flags(
         sub.add_parser("headers", help="audit the security headers of a captured response")
@@ -240,8 +246,16 @@ SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
 def cmd_secrets(args) -> int:
+    rules = list(BUILTIN_RULES)
+    if getattr(args, "rules", None):
+        try:
+            rules = list(load_rules(args.rules))
+        except ValueError as exc:
+            print(f"{PROG}: error: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+
     corpus = load_corpus(args.paths)
-    findings: List[Finding] = scan_corpus(corpus, min_entropy=args.min_entropy)
+    findings: List[Finding] = scan_corpus(corpus, rules=rules, min_entropy=args.min_entropy)
 
     threshold = SEVERITY_RANK.get(args.fail_on, 4)
     breaching = [f for f in findings if SEVERITY_RANK[f.severity] >= threshold]
@@ -468,6 +482,23 @@ def cmd_snapshot_diff(args) -> int:
 
     if args.fail_on_change and not result.is_empty():
         return EXIT_FINDINGS
+    return EXIT_OK
+
+
+def cmd_rules(args) -> int:
+    payload = {
+        "count": len(BUILTIN_RULES),
+        "rules": [r.to_dict() for r in BUILTIN_RULES],
+    }
+    if args.as_json:
+        _emit("", payload, True)
+        return EXIT_OK
+    rows = [
+        [r.id, r.name, r.severity, f"{r.entropy_min:.1f}" if r.entropy_min else "-"]
+        for r in BUILTIN_RULES
+    ]
+    print(table(["id", "name", "severity", "entropy floor"], rows))
+    print(f"\n{len(BUILTIN_RULES)} built-in rule(s); add your own with --rules FILE", file=sys.stderr)
     return EXIT_OK
 
 
