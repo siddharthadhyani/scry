@@ -10,6 +10,7 @@ GOOD = {
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "strict-origin-when-cross-origin",
+    "permissions-policy": "camera=(), microphone=()",
 }
 
 RAW = """GET /login HTTP/1.1
@@ -103,6 +104,37 @@ class BannerTests(unittest.TestCase):
         result = audit(headers)
         debug = next(c for c in result.checks if c.id == "debug-header")
         self.assertEqual(debug.status, "fail")
+
+
+class CorsTests(unittest.TestCase):
+    def test_wildcard_with_credentials_fails_critically(self):
+        headers = dict(
+            GOOD,
+            **{"access-control-allow-origin": "*", "access-control-allow-credentials": "true"},
+        )
+        cors = next(c for c in audit(headers).checks if c.id == "cors")
+        self.assertEqual(cors.status, "fail")
+        self.assertEqual(cors.severity, "critical")
+
+    def test_wildcard_alone_warns(self):
+        headers = dict(GOOD, **{"access-control-allow-origin": "*"})
+        cors = next(c for c in audit(headers).checks if c.id == "cors")
+        self.assertEqual(cors.status, "warn")
+
+    def test_specific_origin_is_informational(self):
+        headers = dict(GOOD, **{"access-control-allow-origin": "https://app.example.com"})
+        cors = next(c for c in audit(headers).checks if c.id == "cors")
+        self.assertEqual(cors.status, "info")
+
+    def test_no_cors_headers_no_check(self):
+        self.assertNotIn("cors", {c.id for c in audit(GOOD).checks})
+
+
+class PermissionsPolicyTests(unittest.TestCase):
+    def test_missing_policy_warns(self):
+        headers = {k: v for k, v in GOOD.items() if k != "permissions-policy"}
+        pp = next(c for c in audit(headers).checks if c.id == "permissions-policy")
+        self.assertEqual(pp.status, "warn")
 
 
 class GradeTests(unittest.TestCase):

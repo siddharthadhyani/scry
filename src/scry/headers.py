@@ -482,6 +482,62 @@ def _banner_checks(lowered: Mapping[str, str]) -> List[Check]:
     return checks
 
 
+def _permissions_check(value: Optional[str]) -> Check:
+    if value:
+        return Check(
+            id="permissions-policy",
+            title="Permissions-Policy",
+            status="pass",
+            severity="low",
+            detail="Present; powerful browser features are restricted explicitly.",
+        )
+    return Check(
+        id="permissions-policy",
+        title="Permissions-Policy",
+        status="warn",
+        severity="low",
+        detail="Header absent; frames and third parties are not limited in what they may request.",
+        advice="Permissions-Policy: camera=(), microphone=(), geolocation=()",
+    )
+
+
+def _cors_check(origin: Optional[str], credentials: Optional[str]) -> Optional[Check]:
+    """Judge CORS from response headers alone.
+
+    Without the request's ``Origin`` we cannot tell a fixed allow-list entry
+    from a reflected one, so a specific origin is reported as informational
+    and wildcard-plus-credentials is the only failure.
+    """
+    if not origin:
+        return None
+    allow_creds = (credentials or "").strip().lower() == "true"
+    if origin.strip() == "*" and allow_creds:
+        return Check(
+            id="cors",
+            title="CORS wildcard with credentials",
+            status="fail",
+            severity="critical",
+            detail="Access-Control-Allow-Origin: * together with Allow-Credentials: true.",
+            advice="Echo an explicit allow-listed origin instead of *; never pair * with credentials.",
+        )
+    if origin.strip() == "*":
+        return Check(
+            id="cors",
+            title="CORS wildcard",
+            status="warn",
+            severity="medium",
+            detail="Access-Control-Allow-Origin: * lets any site read unauthenticated responses.",
+            advice="Restrict to the origins that actually need cross-origin reads.",
+        )
+    return Check(
+        id="cors",
+        title="CORS allow-listed origin",
+        status="info",
+        severity="low",
+        detail=f"Allow-Origin: {origin.strip()} (check whether it reflects the request Origin).",
+    )
+
+
 def audit(headers: Mapping[str, str]) -> Audit:
     """Run every header check against a lowercase-keyed header mapping."""
     lowered = {k.lower(): v for k, v in headers.items()}
@@ -492,8 +548,15 @@ def audit(headers: Mapping[str, str]) -> Audit:
         _nosniff_check(lowered.get("x-content-type-options")),
         _frame_check(lowered.get("x-frame-options"), csp),
         _referrer_check(lowered.get("referrer-policy")),
+        _permissions_check(lowered.get("permissions-policy")),
         *_banner_checks(lowered),
     ]
+    cors = _cors_check(
+        lowered.get("access-control-allow-origin"),
+        lowered.get("access-control-allow-credentials"),
+    )
+    if cors is not None:
+        checks.append(cors)
     return finalize(checks)
 
 
