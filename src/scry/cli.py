@@ -31,6 +31,10 @@ EXIT_ERROR = 2
 PROG = "scry"
 
 
+class CliError(Exception):
+    """A user-facing failure that should exit 2 with a one-line message."""
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROG,
@@ -158,7 +162,7 @@ def _scope_from_args(args) -> Scope:
         try:
             return Scope.from_file(args.scope)
         except ValueError as exc:
-            raise SystemExit(f"{PROG}: error: {exc}")
+            raise CliError(str(exc)) from exc
     return Scope.open_scope()
 
 
@@ -519,7 +523,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if func is None:
         parser.print_help()
         return EXIT_OK
-    return int(func(args))
+    try:
+        return int(func(args))
+    except CliError as exc:
+        print(f"{PROG}: error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":  # pragma: no cover
