@@ -16,12 +16,13 @@ from . import __version__
 from .endpoints import Endpoint, extract_endpoints
 from .codec import DecodeError, decode_chain, is_jwt, jwt_decode
 from .files import load_corpus, read_text
+from .hashid import identify
 from .perms import load_wordlist, permute, validate_domain
 from .headers import audit_response, parse_raw_response
 from .report import kv_block, table, to_json, to_markdown_table
 from .scope import Scope
 from .secrets import Finding, scan_corpus
-from .snapshot import Snapshot, save_snapshot
+from .snapshot import Snapshot, diff as diff_snapshots, load_snapshot, save_snapshot
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -125,6 +126,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_decode.add_argument("value", metavar="VALUE", help="value to decode, or - for stdin")
     p_decode.add_argument("--jwt", action="store_true", help="treat the value as a JWT")
     p_decode.set_defaults(func=cmd_decode)
+
+    p_hashid = flags(sub.add_parser("hashid", help="identify a hash by shape and prefix"))
+    p_hashid.add_argument("value", metavar="HASH")
+    p_hashid.set_defaults(func=cmd_hashid)
+
+    p_snap = flags(sub.add_parser("snapshot", help="inspect and compare endpoint snapshots"))
+    snap_sub = p_snap.add_subparsers(dest="snapshot_command", metavar="SUBCOMMAND")
+    p_diff = flags(snap_sub.add_parser("diff", help="compare two snapshots"))
+    p_diff.add_argument("before", metavar="BEFORE")
+    p_diff.add_argument("after", metavar="AFTER")
+    p_diff.add_argument("--markdown", action="store_true", help="emit Markdown lists")
+    p_diff.add_argument(
+        "--fail-on-change",
+        action="store_true",
+        help="exit 1 when the surface changed, for use as a CI gate",
+    )
+    p_diff.set_defaults(func=cmd_snapshot_diff)
 
     return parser
 
@@ -376,6 +394,80 @@ def cmd_decode(args) -> int:
         print(f"\ndecoded via: {' -> '.join(steps)}", file=sys.stderr)
     else:
         print("\nno known encoding layer was removed", file=sys.stderr)
+    return EXIT_OK
+
+
+def cmd_hashid(args) -> int:
+    candidates = identify(args.value)
+    payload = {"input": args.value.strip(), "candidates": [c.to_dict() for c in candidates]}
+
+    if args.as_json:
+        _emit("", payload, True)
+        return EXIT_OK if candidates else EXIT_FINDINGS
+
+    if not candidates:
+        print("no known hash shape matched")
+        return EXIT_FINDINGS
+    rows = [
+        [str(i + 1), c.name, f"{c.confidence:.0%}", c.note] for i, c in enumerate(candidates)
+    ]
+    print(table(["#", "algorithm", "confidence", "note"], rows))
+    if len(candidates) > 1:
+        print("\nambiguous by design: shape alone cannot separate these; check the source system.")
+    return EXIT_OK
+
+
+def cmd_snapshot_diff(args) -> int:
+    try:
+        before = load_snapshot(args.before)
+        after = load_snapshot(args.after)
+    except ValueError as exc:
+        print(f"{PROG}: error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+    result = diff_snapshots(before, after)
+    payload = result.to_dict()
+
+    if args.as_json:
+        _emit("", payload, True)
+    elif args.markdown:
+        print(kv_block([
+            ("target", result.target),
+            ("before", f"{result.before} ({len(before.endpoints)} endpoints)"),
+            ("after", f"{result.after} ({len(after.endpoints)} endpoints)"),
+            ("churn", f"{result.churn:.1%}"),
+        ]))
+        for title, items in (
+            ("Added", result.added),
+            ("Removed", result.removed),
+            ("New parameters", result.new_params),
+        ):
+            print(f"\n### {title} ({len(items)})\n")
+            for item in items:
+                print(f"- `{item}`")
+    else:
+        print(kv_block([
+            ("target", result.target),
+            ("before", f"{result.before} ({len(before.endpoints)} endpoints)"),
+            ("after", f"{result.after} ({len(after.endpoints)} endpoints)"),
+            ("unchanged", result.unchanged),
+            ("churn", f"{result.churn:.1%}"),
+        ]))
+        if result.is_empty():
+            print("\nno change in surface")
+        else:
+            for title, items in (("added", result.added), ("removed", result.removed)):
+                if items:
+                    print(f"\n{title} ({len(items)}):")
+                    for item in items:
+                        print(f"  + {item}" if title == "added" else f"  - {item}")
+            if result.new_params:
+                print("\nnew params: " + ", ".join(result.new_params))
+            if result.gone_params:
+                print("gone params: " + ", ".join(result.gone_params))
+
+    if args.fail_on_change and not result.is_empty():
+        return EXIT_FINDINGS
     return EXIT_OK
 
 
