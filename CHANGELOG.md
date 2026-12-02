@@ -21,7 +21,7 @@ All notable changes to `scry` are recorded here. The format follows
 - `rules` lists the built-in detection patterns with their entropy floors.
 - `headers` parses captured responses and grades CSP, HSTS, `nosniff`, framing
   protection, `Referrer-Policy`, `Permissions-Policy`, CORS, cookie attributes
-  and version banners out of 100.
+  and version banners out of 100, with `--fail-under SCORE` as a CI gate.
 - `perms` generates subdomain candidates across prefix, suffix and nested naming
   families, with optional numeric variants and a wordlist file.
 - `decode` peels base64, URL and hex layers and reports the steps; `--jwt`

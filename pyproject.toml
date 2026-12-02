@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scry-recon"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline recon and triage toolkit for authorized security testing"
 readme = "README.md"
 requires-python = ">=3.9"
