@@ -26,6 +26,7 @@ __all__ = [
     "Rule",
     "is_placeholder",
     "load_keywords",
+    "load_rules",
     "redact",
     "scan_corpus",
     "scan_text",
@@ -277,6 +278,54 @@ BUILTIN_RULES: Tuple[Rule, ...] = (
     ),
     GENERIC_RULE,
 )
+
+
+def load_rules(path: str | Path, base: Sequence[Rule] = BUILTIN_RULES) -> Tuple[Rule, ...]:
+    """Load custom rules from JSON and put them ahead of the built-ins.
+
+    File shape::
+
+        {"rules": [{"id": "acme-token", "name": "Acme API token",
+                    "pattern": "acme_[a-z0-9]{32}", "severity": "high",
+                    "entropy_min": 3.0, "group": 1}]}
+
+    Custom rules come first so an engagement-specific pattern claims its value
+    before a generic built-in rule reports it under a vaguer name.
+    """
+    target = Path(path)
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"cannot read rules file {target}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{target} is not valid JSON: {exc}") from exc
+
+    entries = data.get("rules") if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        raise ValueError(f"{target}: expected a list under 'rules'")
+
+    custom: List[Rule] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ValueError(f"{target}: rule {index} is not an object")
+        missing = {"id", "pattern"} - set(entry)
+        if missing:
+            raise ValueError(f"{target}: rule {index} missing {', '.join(sorted(missing))}")
+        try:
+            compiled = re.compile(entry["pattern"])
+        except re.error as exc:
+            raise ValueError(f"{target}: rule {entry['id']} has an invalid pattern: {exc}") from exc
+        custom.append(
+            Rule(
+                id=str(entry["id"]),
+                name=str(entry.get("name") or entry["id"]),
+                pattern=compiled,
+                severity=str(entry.get("severity", "medium")),
+                entropy_min=float(entry.get("entropy_min", 0.0)),
+                group=int(entry.get("group", 0)),
+            )
+        )
+    return tuple(custom) + tuple(base)
 
 
 def _line_of(text: str, offset: int) -> int:

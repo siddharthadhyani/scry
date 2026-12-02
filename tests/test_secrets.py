@@ -124,6 +124,68 @@ class GenericAssignmentTests(unittest.TestCase):
         self.assertIn("client_secret", words)
 
 
+class CustomRuleTests(unittest.TestCase):
+    def write(self, payload):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "rules.json"
+        path.write_text(json.dumps(payload))
+        return path
+
+    def test_custom_rule_fires_before_builtins(self):
+        from scry.secrets import load_rules
+
+        path = self.write(
+            {
+                "rules": [
+                    {
+                        "id": "acme-token",
+                        "name": "Acme token",
+                        "pattern": "(acme_[a-z0-9]{8,})",
+                        "severity": "high",
+                        "group": 1,
+                    }
+                ]
+            }
+        )
+        rules = load_rules(path)
+        (f,) = scan_text("key=acme_a1b2c3d4", rules=rules)
+        self.assertEqual(f.rule_id, "acme-token")
+        self.assertEqual(f.severity, "high")
+
+    def test_invalid_regex_is_a_value_error_naming_the_rule(self):
+        from scry.secrets import load_rules
+
+        path = self.write({"rules": [{"id": "broken", "pattern": "(unclosed"}]})
+        with self.assertRaises(ValueError) as ctx:
+            load_rules(path)
+        self.assertIn("broken", str(ctx.exception))
+
+    def test_missing_required_fields(self):
+        from scry.secrets import load_rules
+
+        path = self.write({"rules": [{"name": "no id or pattern"}]})
+        with self.assertRaises(ValueError):
+            load_rules(path)
+
+    def test_bad_severity_in_file_is_rejected(self):
+        from scry.secrets import load_rules
+
+        path = self.write({"rules": [{"id": "x", "pattern": "x", "severity": "urgent"}]})
+        with self.assertRaises(ValueError):
+            load_rules(path)
+
+    def test_missing_file(self):
+        from scry.secrets import load_rules
+
+        with self.assertRaises(ValueError):
+            load_rules("/nonexistent/rules.json")
+
+
 class CorpusTests(unittest.TestCase):
     def test_findings_sorted_by_path_then_line(self):
         corpus = [
