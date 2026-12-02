@@ -216,6 +216,17 @@ class HeadersTests(TempTree):
         _, out, _ = run("headers", path, "--markdown")
         self.assertIn("| status |", out)
 
+    def test_fail_under_gate_catches_a_low_score(self):
+        path = self.write("resp.txt", "HTTP/1.1 200 OK\n\n")
+        code, _, err = run("headers", path, "--fail-under", 80)
+        self.assertEqual(code, 1)
+        self.assertIn("below --fail-under", err)
+
+    def test_fail_under_gate_passes_a_clean_response(self):
+        path = self.write("resp.txt", self.GOOD)
+        code, _, _ = run("headers", path, "--fail-under", 90)
+        self.assertEqual(code, 0)
+
     def test_missing_file_is_an_error(self):
         code, _, err = run("headers", self.root / "nope.txt")
         self.assertEqual(code, 2)

@@ -117,6 +117,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_headers.add_argument("path", metavar="FILE", help="saved raw HTTP response")
     p_headers.add_argument("--markdown", action="store_true", help="emit a Markdown table")
+    p_headers.add_argument(
+        "--fail-under",
+        type=int,
+        default=None,
+        metavar="SCORE",
+        help="exit 1 when the score is below this number (0-100)",
+    )
     p_headers.set_defaults(func=cmd_headers)
 
     p_perms = flags(
@@ -337,6 +344,13 @@ def cmd_headers(args) -> int:
         print(to_markdown_table(["status", "severity", "check", "detail"], rows))
     else:
         print(table(["status", "severity", "check", "detail"], rows))
+
+    if args.fail_under is not None and result.score < args.fail_under:
+        print(
+            f"score {result.score} is below --fail-under {args.fail_under}",
+            file=sys.stderr,
+        )
+        return EXIT_FINDINGS
 
     failing = result.failing()
     if failing:

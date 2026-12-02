@@ -118,7 +118,7 @@ scry headers saved/login.response --markdown
 
 CSP, HSTS, `X-Content-Type-Options`, framing protection, `Referrer-Policy`,
 `Permissions-Policy`, CORS, cookie attributes and version banners, each graded
-and scored out of 100.
+and scored out of 100. `--fail-under SCORE` turns the score into a CI gate.
 
 ### perms
 
@@ -155,7 +155,7 @@ is a shorter, more interesting list than the whole surface.
 | code | meaning |
 |---|---|
 | `0` | ran cleanly, nothing at the gate threshold |
-| `1` | a gate was breached (secret at/above `--fail-on`, high-severity header failure, unknown hash, `--fail-on-change`) |
+| `1` | a gate was breached (secret at/above `--fail-on`, high-severity header failure or `--fail-under`, unknown hash, `--fail-on-change`) |
 | `2` | bad input: missing file, unparseable response, invalid domain, broken rules file |
 
 That contract is what makes `scry` usable in CI.
