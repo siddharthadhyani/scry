@@ -47,17 +47,40 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
-    p_info = sub.add_parser("info", help="show version and available commands")
+    def flags(target: argparse.ArgumentParser) -> argparse.ArgumentParser:
+        """Repeat the global flags after the subcommand.
+
+        ``scry extract dir --json`` is how people actually type it. SUPPRESS
+        keeps the subparser from overwriting a value given before the command.
+        """
+        target.add_argument(
+            "--json",
+            action="store_true",
+            dest="as_json",
+            default=argparse.SUPPRESS,
+            help=argparse.SUPPRESS,
+        )
+        target.add_argument(
+            "--scope",
+            metavar="FILE",
+            default=argparse.SUPPRESS,
+            help=argparse.SUPPRESS,
+        )
+        return target
+
+    p_info = flags(sub.add_parser("info", help="show version and available commands"))
     p_info.set_defaults(func=cmd_info)
 
-    p_extract = sub.add_parser("extract", help="find endpoints and parameters in files")
+    p_extract = flags(sub.add_parser("extract", help="find endpoints and parameters in files"))
     p_extract.add_argument("paths", nargs="+", metavar="PATH", help="files or directories")
     p_extract.add_argument("--base", metavar="URL", help="resolve relative routes against this URL")
     p_extract.add_argument("--save", metavar="FILE", help="write a snapshot for later diffing")
     p_extract.add_argument("--target", metavar="NAME", help="label for the snapshot")
     p_extract.set_defaults(func=cmd_extract)
 
-    p_secrets = sub.add_parser("secrets", help="find credential-shaped strings, redacted")
+    p_secrets = flags(
+        sub.add_parser("secrets", help="find credential-shaped strings, redacted")
+    )
     p_secrets.add_argument("paths", nargs="+", metavar="PATH", help="files or directories")
     p_secrets.add_argument(
         "--min-entropy",
