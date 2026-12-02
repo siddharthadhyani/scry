@@ -101,6 +101,29 @@ class RuleMatchTests(unittest.TestCase):
         self.assertEqual(self.scan(f"Bearer {token}"), [])
 
 
+class GenericAssignmentTests(unittest.TestCase):
+    def test_high_entropy_value_beside_credential_key(self):
+        (f,) = scan_text('config.api_key = "a8Fd2kLm9QzX7Rt4Vb6Nc3"')
+        self.assertEqual(f.rule_id, "generic-assignment")
+        self.assertEqual(f.severity, "medium")
+
+    def test_low_entropy_value_is_not_reported(self):
+        self.assertEqual(scan_text('password = "passwordpassword"'), [])
+
+    def test_keyword_must_be_present(self):
+        self.assertEqual(scan_text('greeting = "a8Fd2kLm9QzX7Rt4Vb6Nc3"'), [])
+
+    def test_ignore_list_suppresses_type_names(self):
+        self.assertEqual(scan_text('token_type = "undefinedundefined"'), [])
+
+    def test_keywords_file_is_loadable(self):
+        from scry.secrets import load_keywords
+
+        words = load_keywords()["assignment_keywords"]
+        self.assertIn("api_key", words)
+        self.assertIn("client_secret", words)
+
+
 class CorpusTests(unittest.TestCase):
     def test_findings_sorted_by_path_then_line(self):
         corpus = [

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "comment": "Keys that commonly hold a credential. The generic rule fires only when the value beside one of these is both long and high-entropy.",
+  "assignment_keywords": [
+    "access_key",
+    "access_token",
+    "api-key",
+    "api_key",
+    "apikey",
+    "auth_token",
+    "client_secret",
+    "credential",
+    "credentials",
+    "passwd",
+    "password",
+    "private_key",
+    "pwd",
+    "refresh_token",
+    "secret",
+    "secret_key",
+    "signing_key",
+    "token"
+  ],
+  "ignore_values": [
+    "false",
+    "n/a",
+    "na",
+    "none",
+    "null",
+    "number",
+    "object",
+    "string",
+    "true",
+    "undefined",
+    "unknown",
+    "nullptr"
+  ]
+}

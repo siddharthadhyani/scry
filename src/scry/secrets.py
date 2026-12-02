@@ -11,17 +11,21 @@ ticket without leaking the credential into the ticket tracker.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Pattern, Sequence, Tuple
+from functools import lru_cache
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Pattern, Sequence, Tuple
 
 __all__ = [
     "BUILTIN_RULES",
     "Finding",
     "Rule",
     "is_placeholder",
+    "load_keywords",
     "redact",
     "scan_corpus",
     "scan_text",
@@ -133,6 +137,56 @@ def is_placeholder(value: str) -> bool:
     return len(set(low)) <= 2
 
 
+_KEYWORDS_PATH = Path(__file__).resolve().parent / "data" / "keywords.json"
+
+_FALLBACK_KEYWORDS: Dict[str, List[str]] = {
+    "assignment_keywords": ["api_key", "secret", "token", "password", "credential"],
+    "ignore_values": ["none", "null", "true", "false"],
+}
+
+
+@lru_cache(maxsize=1)
+def load_keywords(path: Optional[str] = None) -> Dict[str, List[str]]:
+    """Load the generic-rule keyword lists, falling back to a small built-in set.
+
+    The JSON file exists so the word list can grow without editing Python, and
+    so an engagement with unusual naming can ship its own file.
+    """
+    target = Path(path) if path else _KEYWORDS_PATH
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return dict(_FALLBACK_KEYWORDS)
+    return {
+        "assignment_keywords": list(data.get("assignment_keywords") or _FALLBACK_KEYWORDS["assignment_keywords"]),
+        "ignore_values": list(data.get("ignore_values") or _FALLBACK_KEYWORDS["ignore_values"]),
+    }
+
+
+def _generic_rule() -> Rule:
+    """Build the ``name = "long random value"`` rule from the keyword list."""
+    keywords = load_keywords()["assignment_keywords"]
+    alternatives = "|".join(re.escape(k) for k in sorted(keywords, key=len, reverse=True))
+    pattern = re.compile(
+        r"(?i)"
+        r"""["']?(?:""" + alternatives + r""")["']?\s*[:=]\s*"""
+        r"""["']([A-Za-z0-9_\-./+=]{16,128})["']"""
+    )
+    return Rule(
+        id="generic-assignment",
+        name="High-entropy value assigned to a credential-ish key",
+        pattern=pattern,
+        severity="medium",
+        group=1,
+        entropy_min=3.4,
+    )
+
+
+#: Values that look like credentials by shape only. Applied last so a specific
+#: provider rule claims its own token first.
+GENERIC_RULE: Rule = _generic_rule()
+
+
 BUILTIN_RULES: Tuple[Rule, ...] = (
     Rule(
         id="aws-access-key",
@@ -221,6 +275,7 @@ BUILTIN_RULES: Tuple[Rule, ...] = (
         severity="high",
         group=1,
     ),
+    GENERIC_RULE,
 )
 
 
@@ -242,10 +297,11 @@ def scan_text(
     found: List[Finding] = []
     seen: set = set()
     seen_values: set = set()
+    ignore = {v.lower() for v in load_keywords()["ignore_values"]}
     for rule in rules:
         for match in rule.pattern.finditer(text):
             value = match.group(rule.group)
-            if not value:
+            if not value or value.lower() in ignore:
                 continue
             entropy = shannon_entropy(value)
             floor = rule.entropy_min if min_entropy is None else max(min_entropy, rule.entropy_min)
