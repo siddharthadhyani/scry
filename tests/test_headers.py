@@ -1,0 +1,101 @@
+import unittest
+
+import _path  # noqa: F401
+
+from scry.headers import audit, grade_for, parse_raw_response
+
+GOOD = {
+    "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "strict-origin-when-cross-origin",
+}
+
+RAW = """GET /login HTTP/1.1
+Host: example.com
+
+HTTP/1.1 200 OK
+Content-Type: text/html
+Content-Security-Policy: default-src 'self'
+Set-Cookie: sid=abc; Secure
+Set-Cookie: theme=dark
+
+<html></html>
+"""
+
+
+class ParseTests(unittest.TestCase):
+    def test_skips_request_preamble_and_finds_response(self):
+        resp = parse_raw_response(RAW)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_line, "HTTP/1.1 200 OK")
+
+    def test_headers_are_lowercased_and_repeatable(self):
+        resp = parse_raw_response(RAW)
+        self.assertEqual(resp.get("Content-Type"), "text/html")
+        self.assertEqual(len(resp.get_all("set-cookie")), 2)
+
+    def test_body_is_kept(self):
+        self.assertIn("<html>", parse_raw_response(RAW).body)
+
+    def test_folded_header_is_rejoined(self):
+        raw = "HTTP/1.1 200 OK\nX-Test: one\n  two\n\nbody"
+        self.assertEqual(parse_raw_response(raw).get("x-test"), "one two")
+
+    def test_missing_status_line_is_an_error(self):
+        with self.assertRaises(ValueError):
+            parse_raw_response("just some text")
+
+
+class GradeTests(unittest.TestCase):
+    def test_bands(self):
+        self.assertEqual(grade_for(100), "A")
+        self.assertEqual(grade_for(85), "B")
+        self.assertEqual(grade_for(72), "C")
+        self.assertEqual(grade_for(60), "D")
+        self.assertEqual(grade_for(59), "F")
+
+    def test_clean_headers_score_a(self):
+        result = audit(GOOD)
+        self.assertEqual(result.grade, "A")
+        self.assertEqual(result.counts()["fail"], 0)
+
+    def test_missing_everything_lands_in_the_bottom_two_bands(self):
+        result = audit({})
+        # Five checks are present today, so an entirely bare response cannot
+        # reach F on its own. The assertion tracks the score, not the band.
+        self.assertLess(result.score, 70)
+        self.assertIn(result.grade, ("D", "F"))
+        self.assertGreaterEqual(result.counts()["fail"], 4)
+
+    def test_unsafe_inline_csp_is_a_warning_not_a_failure(self):
+        headers = dict(GOOD, **{"content-security-policy": "default-src 'self' 'unsafe-inline'"})
+        result = audit(headers)
+        csp = next(c for c in result.checks if c.id == "csp")
+        self.assertEqual(csp.status, "warn")
+
+    def test_short_hsts_max_age_warns(self):
+        headers = dict(GOOD, **{"strict-transport-security": "max-age=600"})
+        hsts = next(c for c in audit(headers).checks if c.id == "hsts")
+        self.assertEqual(hsts.status, "warn")
+
+    def test_xfo_wrong_value_does_not_count_as_protection(self):
+        headers = dict(GOOD, **{"x-frame-options": "ALLOW-FROM https://x"})
+        headers["content-security-policy"] = "default-src 'self'"
+        framing = next(c for c in audit(headers).checks if c.id == "framing")
+        self.assertEqual(framing.status, "fail")
+
+    def test_unsafe_url_referrer_policy_warns(self):
+        headers = dict(GOOD, **{"referrer-policy": "unsafe-url"})
+        ref = next(c for c in audit(headers).checks if c.id == "referrer-policy")
+        self.assertEqual(ref.status, "warn")
+
+    def test_audit_dict_has_counts_and_checks(self):
+        data = audit(GOOD).to_dict()
+        self.assertEqual(set(data), {"score", "grade", "counts", "checks"})
+        self.assertTrue(all("advice" in c for c in data["checks"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
