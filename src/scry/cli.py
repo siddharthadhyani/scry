@@ -15,8 +15,9 @@ from typing import List, Optional, Sequence
 from . import __version__
 from .endpoints import Endpoint, extract_endpoints
 from .files import load_corpus
-from .report import kv_block, table, to_json
+from .report import kv_block, table, to_json, to_markdown_table
 from .scope import Scope
+from .secrets import Finding, scan_corpus
 from .snapshot import Snapshot, save_snapshot
 
 EXIT_OK = 0
@@ -55,6 +56,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_extract.add_argument("--save", metavar="FILE", help="write a snapshot for later diffing")
     p_extract.add_argument("--target", metavar="NAME", help="label for the snapshot")
     p_extract.set_defaults(func=cmd_extract)
+
+    p_secrets = sub.add_parser("secrets", help="find credential-shaped strings, redacted")
+    p_secrets.add_argument("paths", nargs="+", metavar="PATH", help="files or directories")
+    p_secrets.add_argument(
+        "--min-entropy",
+        type=float,
+        default=None,
+        metavar="BITS",
+        help="override every rule's entropy floor (values are bits per character)",
+    )
+    p_secrets.add_argument(
+        "--fail-on",
+        choices=("never", "low", "medium", "high", "critical"),
+        default="high",
+        help="exit 1 when a finding at or above this severity is present (default: high)",
+    )
+    p_secrets.add_argument("--markdown", action="store_true", help="emit a Markdown table")
+    p_secrets.set_defaults(func=cmd_secrets)
 
     return parser
 
@@ -145,6 +164,46 @@ def cmd_extract(args) -> int:
     print(f"\n{summary}")
     if args.save:
         print(f"snapshot: {payload['snapshot']}")
+    return EXIT_OK
+
+
+SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def cmd_secrets(args) -> int:
+    corpus = load_corpus(args.paths)
+    findings: List[Finding] = scan_corpus(corpus, min_entropy=args.min_entropy)
+
+    threshold = SEVERITY_RANK.get(args.fail_on, 4)
+    breaching = [f for f in findings if SEVERITY_RANK[f.severity] >= threshold]
+
+    payload = {
+        "files_read": len(corpus),
+        "count": len(findings),
+        "fail_on": args.fail_on,
+        "breaching": len(breaching) if args.fail_on != "never" else 0,
+        "findings": [f.to_dict() for f in findings],
+    }
+
+    if args.as_json:
+        _emit("", payload, True)
+    elif args.markdown:
+        rows = [[f.severity, f.rule_name, f"{f.path}:{f.line}", f.preview] for f in findings]
+        print(to_markdown_table(["severity", "rule", "location", "value"], rows) or "No findings.")
+    elif not findings:
+        print(f"no findings in {len(corpus)} file(s)")
+    else:
+        rows = [[f.severity, f.rule_name, f"{f.path}:{f.line}", f.preview] for f in findings]
+        print(table(["severity", "rule", "location", "value"], rows))
+        print(f"\n{len(findings)} finding(s) in {len(corpus)} file(s); values are redacted")
+
+    if args.fail_on != "never" and breaching:
+        if not args.as_json:
+            print(
+                f"{len(breaching)} finding(s) at or above {args.fail_on}",
+                file=sys.stderr,
+            )
+        return EXIT_FINDINGS
     return EXIT_OK
 
 
