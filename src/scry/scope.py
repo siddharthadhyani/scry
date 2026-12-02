@@ -51,6 +51,8 @@ def host_of(value: str) -> str:
     if not text:
         return ""
     text = _SCHEME_RE.sub("", text)
+    if text.startswith("//"):  # protocol-relative URL
+        text = text[2:]
     # Drop path, query, fragment before touching the authority section.
     text = re.split(r"[/?#]", text, maxsplit=1)[0]
     if "@" in text:
