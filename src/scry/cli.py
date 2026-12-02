@@ -15,6 +15,7 @@ from typing import List, Optional, Sequence
 from . import __version__
 from .endpoints import Endpoint, extract_endpoints
 from .files import load_corpus, read_text
+from .perms import load_wordlist, permute, validate_domain
 from .headers import audit_response, parse_raw_response
 from .report import kv_block, table, to_json, to_markdown_table
 from .scope import Scope
@@ -105,6 +106,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_headers.add_argument("path", metavar="FILE", help="saved raw HTTP response")
     p_headers.add_argument("--markdown", action="store_true", help="emit a Markdown table")
     p_headers.set_defaults(func=cmd_headers)
+
+    p_perms = flags(
+        sub.add_parser("perms", help="generate subdomain candidates for a domain")
+    )
+    p_perms.add_argument("domain", metavar="DOMAIN", help="bare domain, e.g. example.com")
+    p_perms.add_argument("--words", metavar="FILE", help="one word per line; # comments allowed")
+    p_perms.add_argument(
+        "--numbers", type=int, default=0, metavar="N", help="also emit word1..wordN variants"
+    )
+    p_perms.add_argument("--limit", type=int, default=0, metavar="N", help="cap the output")
+    p_perms.set_defaults(func=cmd_perms)
 
     return parser
 
@@ -291,6 +303,38 @@ def cmd_headers(args) -> int:
                 file=sys.stderr,
             )
             return EXIT_FINDINGS
+    return EXIT_OK
+
+
+def cmd_perms(args) -> int:
+    try:
+        domain = validate_domain(args.domain)
+    except ValueError as exc:
+        print(f"{PROG}: error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+    words = None
+    if args.words:
+        try:
+            words = load_wordlist(args.words)
+        except OSError as exc:
+            print(f"{PROG}: error: cannot read wordlist: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+
+    hosts = permute(domain, words=words, numbers=max(args.numbers, 0))
+    scope = _scope_from_args(args)
+    if args.scope:
+        hosts = [h for h in hosts if scope.allows(h)]
+    if args.limit > 0:
+        hosts = hosts[: args.limit]
+
+    payload = {"domain": domain, "count": len(hosts), "hosts": hosts}
+    if args.as_json:
+        _emit("", payload, True)
+        return EXIT_OK
+    for host in hosts:
+        print(host)
+    print(f"\n{len(hosts)} candidate(s) for {domain}; none were resolved", file=sys.stderr)
     return EXIT_OK
 
 
