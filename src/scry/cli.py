@@ -14,6 +14,7 @@ from typing import List, Optional, Sequence
 
 from . import __version__
 from .endpoints import Endpoint, extract_endpoints
+from .codec import DecodeError, decode_chain, is_jwt, jwt_decode
 from .files import load_corpus, read_text
 from .perms import load_wordlist, permute, validate_domain
 from .headers import audit_response, parse_raw_response
@@ -117,6 +118,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_perms.add_argument("--limit", type=int, default=0, metavar="N", help="cap the output")
     p_perms.set_defaults(func=cmd_perms)
+
+    p_decode = flags(
+        sub.add_parser("decode", help="peel encoding layers, or decode a JWT")
+    )
+    p_decode.add_argument("value", metavar="VALUE", help="value to decode, or - for stdin")
+    p_decode.add_argument("--jwt", action="store_true", help="treat the value as a JWT")
+    p_decode.set_defaults(func=cmd_decode)
 
     return parser
 
@@ -335,6 +343,39 @@ def cmd_perms(args) -> int:
     for host in hosts:
         print(host)
     print(f"\n{len(hosts)} candidate(s) for {domain}; none were resolved", file=sys.stderr)
+    return EXIT_OK
+
+
+def cmd_decode(args) -> int:
+    value = sys.stdin.read() if args.value == "-" else args.value
+    value = value.strip()
+    if not value:
+        print(f"{PROG}: error: nothing to decode", file=sys.stderr)
+        return EXIT_ERROR
+
+    if args.jwt or is_jwt(value):
+        try:
+            decoded = jwt_decode(value)
+        except DecodeError as exc:
+            print(f"{PROG}: error: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+        if args.as_json:
+            _emit("", decoded, True)
+            return EXIT_OK
+        print(to_json(decoded))
+        print("\nsignature not verified: these are the token's claims, not proof of them.", file=sys.stderr)
+        return EXIT_OK
+
+    decoded, steps = decode_chain(value)
+    payload = {"input": value, "decoded": decoded, "steps": steps}
+    if args.as_json:
+        _emit("", payload, True)
+        return EXIT_OK
+    print(decoded)
+    if steps:
+        print(f"\ndecoded via: {' -> '.join(steps)}", file=sys.stderr)
+    else:
+        print("\nno known encoding layer was removed", file=sys.stderr)
     return EXIT_OK
 
 
