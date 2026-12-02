@@ -1,0 +1,172 @@
+"""Command line interface.
+
+Every subcommand returns an exit code: ``0`` clean, ``1`` something worth
+failing a pipeline over, ``2`` bad input. That is what makes ``scry`` usable in
+CI — a secret-scan step that always exits 0 is decoration.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import List, Optional, Sequence
+
+from . import __version__
+from .endpoints import Endpoint, extract_endpoints
+from .files import load_corpus
+from .report import kv_block, table, to_json
+from .scope import Scope
+from .snapshot import Snapshot, save_snapshot
+
+EXIT_OK = 0
+EXIT_FINDINGS = 1
+EXIT_ERROR = 2
+
+PROG = "scry"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        description="Offline recon and triage for authorized security testing.",
+        epilog="No network requests are made. See docs/scope.md for scope files.",
+    )
+    parser.add_argument("--version", action="version", version=f"{PROG} {__version__}")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="emit machine-readable JSON instead of a table",
+    )
+    parser.add_argument(
+        "--scope",
+        metavar="FILE",
+        help="scope file; hosts outside it are dropped and counted",
+    )
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    p_info = sub.add_parser("info", help="show version and available commands")
+    p_info.set_defaults(func=cmd_info)
+
+    p_extract = sub.add_parser("extract", help="find endpoints and parameters in files")
+    p_extract.add_argument("paths", nargs="+", metavar="PATH", help="files or directories")
+    p_extract.add_argument("--base", metavar="URL", help="resolve relative routes against this URL")
+    p_extract.add_argument("--save", metavar="FILE", help="write a snapshot for later diffing")
+    p_extract.add_argument("--target", metavar="NAME", help="label for the snapshot")
+    p_extract.set_defaults(func=cmd_extract)
+
+    return parser
+
+
+def _scope_from_args(args) -> Scope:
+    if args.scope:
+        try:
+            return Scope.from_file(args.scope)
+        except ValueError as exc:
+            raise SystemExit(f"{PROG}: error: {exc}")
+    return Scope.open_scope()
+
+
+def _emit(text: str, payload: object, as_json: bool) -> None:
+    print(to_json(payload) if as_json else text)
+
+
+def cmd_info(args) -> int:
+    payload = {
+        "tool": PROG,
+        "version": __version__,
+        "network": False,
+        "commands": ["extract", "info"],
+    }
+    if args.as_json:
+        _emit("", payload, True)
+        return EXIT_OK
+    print(
+        kv_block(
+            [
+                ("tool", PROG),
+                ("version", __version__),
+                ("network", "none — offline only"),
+                ("commands", ", ".join(payload["commands"])),
+            ]
+        )
+    )
+    return EXIT_OK
+
+
+def cmd_extract(args) -> int:
+    if not Path(args.paths[0]).exists() and not any(Path(p).exists() for p in args.paths):
+        print(f"{PROG}: error: no such path: {args.paths[0]}", file=sys.stderr)
+        return EXIT_ERROR
+
+    scope = _scope_from_args(args)
+    corpus = load_corpus(args.paths)
+
+    found: List[Endpoint] = []
+    seen: set = set()
+    for _path, text in corpus:
+        for ep in extract_endpoints(text, base=args.base):
+            if ep.url in seen:
+                continue
+            seen.add(ep.url)
+            found.append(ep)
+
+    kept = [ep for ep in found if scope.allows(ep.host)]
+    dropped = len(found) - len(kept)
+
+    payload = {
+        "files_read": len(corpus),
+        "endpoints": [ep.to_dict() for ep in kept],
+        "count": len(kept),
+        "out_of_scope": dropped,
+        "scope": scope.source,
+    }
+
+    if args.save:
+        snapshot = Snapshot.from_endpoints(
+            kept, target=args.target or (args.base or "unspecified")
+        )
+        path = save_snapshot(snapshot, args.save)
+        payload["snapshot"] = str(path)
+
+    if args.as_json:
+        _emit("", payload, True)
+        return EXIT_OK
+
+    if not kept:
+        print(f"no endpoints found in {len(corpus)} file(s)")
+    else:
+        rows = [[ep.host, _path_of(ep.url), ",".join(ep.params) or "-"] for ep in kept]
+        print(table(["host", "path", "params"], rows))
+    summary = f"{len(kept)} endpoint(s) from {len(corpus)} file(s)"
+    if dropped:
+        summary += f"; {dropped} out of scope, not shown"
+    print(f"\n{summary}")
+    if args.save:
+        print(f"snapshot: {payload['snapshot']}")
+    return EXIT_OK
+
+
+def _path_of(url: str) -> str:
+    """Path plus query, for the table. The host already has its own column."""
+    without_scheme = url.split("://", 1)[-1]
+    slash = without_scheme.find("/")
+    return without_scheme[slash:] if slash != -1 else "/"
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return EXIT_OK
+    func = getattr(args, "func", None)
+    if func is None:
+        parser.print_help()
+        return EXIT_OK
+    return int(func(args))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
