@@ -14,7 +14,8 @@ from typing import List, Optional, Sequence
 
 from . import __version__
 from .endpoints import Endpoint, extract_endpoints
-from .files import load_corpus
+from .files import load_corpus, read_text
+from .headers import audit_response, parse_raw_response
 from .report import kv_block, table, to_json, to_markdown_table
 from .scope import Scope
 from .secrets import Finding, scan_corpus
@@ -97,6 +98,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_secrets.add_argument("--markdown", action="store_true", help="emit a Markdown table")
     p_secrets.set_defaults(func=cmd_secrets)
+
+    p_headers = flags(
+        sub.add_parser("headers", help="audit the security headers of a captured response")
+    )
+    p_headers.add_argument("path", metavar="FILE", help="saved raw HTTP response")
+    p_headers.add_argument("--markdown", action="store_true", help="emit a Markdown table")
+    p_headers.set_defaults(func=cmd_headers)
 
     return parser
 
@@ -227,6 +235,62 @@ def cmd_secrets(args) -> int:
                 file=sys.stderr,
             )
         return EXIT_FINDINGS
+    return EXIT_OK
+
+
+def cmd_headers(args) -> int:
+    path = Path(args.path)
+    if not path.is_file():
+        print(f"{PROG}: error: no such file: {path}", file=sys.stderr)
+        return EXIT_ERROR
+    raw = read_text(path)
+    if raw is None:
+        print(f"{PROG}: error: {path} is not readable text", file=sys.stderr)
+        return EXIT_ERROR
+    try:
+        response = parse_raw_response(raw)
+    except ValueError as exc:
+        print(f"{PROG}: error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+    result = audit_response(response)
+    payload = {
+        "file": str(path),
+        "status": response.status_code,
+        **result.to_dict(),
+    }
+
+    if args.as_json:
+        _emit("", payload, True)
+        return EXIT_OK
+
+    counts = result.counts()
+    print(
+        kv_block(
+            [
+                ("file", path),
+                ("status", response.status_line),
+                ("grade", f"{result.grade} ({result.score}/100)"),
+                ("checks", f"{counts['pass']} pass, {counts['warn']} warn, {counts['fail']} fail"),
+            ]
+        )
+    )
+    rows = [[c.status, c.severity, c.title, c.detail] for c in result.checks]
+    print()
+    if args.markdown:
+        print(to_markdown_table(["status", "severity", "check", "detail"], rows))
+    else:
+        print(table(["status", "severity", "check", "detail"], rows))
+
+    failing = result.failing()
+    if failing:
+        crit = [c for c in failing if c.severity in ("critical", "high")]
+        if crit:
+            print(
+                f"\n{len(crit)} high-severity failure(s): " + ", ".join(c.id for c in crit),
+                file=sys.stderr,
+            )
+            return EXIT_FINDINGS
     return EXIT_OK
 
 
