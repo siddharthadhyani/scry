@@ -119,5 +119,114 @@ class ExtractTests(TempTree):
         self.assertIn("cannot read scope file", err)
 
 
+class SecretsTests(TempTree):
+    def test_high_severity_finding_exits_one(self):
+        self.write("env.txt", "KEY=AKIAZ7Q2LMN4PQRSTUVW")
+        code, out, err = run("secrets", self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("AWS access key ID", out)
+        self.assertIn("at or above high", err)
+
+    def test_fail_on_never_always_exits_zero(self):
+        self.write("env.txt", "KEY=AKIAZ7Q2LMN4PQRSTUVW")
+        code, _, _ = run("secrets", self.root, "--fail-on", "never")
+        self.assertEqual(code, 0)
+
+    def test_low_severity_findings_do_not_breach_the_default_gate(self):
+        self.write("jwt.txt", "token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMiJ9.abc12345")
+        code, _, _ = run("secrets", self.root)
+        self.assertEqual(code, 0)
+
+    def test_json_output_never_contains_the_full_secret(self):
+        secret = "AKIAZ7Q2LMN4PQRSTUVW"
+        self.write("env.txt", f"KEY={secret}")
+        _, out, _ = run("secrets", self.root, "--json")
+        self.assertNotIn(secret, out)
+        self.assertEqual(json.loads(out)["count"], 1)
+
+    def test_clean_directory_exits_zero(self):
+        self.write("notes.txt", "nothing to see")
+        code, out, _ = run("secrets", self.root)
+        self.assertEqual(code, 0)
+        self.assertIn("no findings", out)
+
+    def test_custom_rules_file(self):
+        rules = self.write(
+            "rules.json",
+            json.dumps(
+                {"rules": [{"id": "acme", "name": "Acme", "pattern": "(acme_[a-z0-9]{8,})", "severity": "critical", "group": 1}]}
+            ),
+        )
+        self.write("a.txt", "k=acme_a1b2c3d4e5")
+        code, out, _ = run("secrets", self.root, "--rules", rules)
+        self.assertEqual(code, 1)
+        self.assertIn("Acme", out)
+
+    def test_broken_rules_file_is_an_error(self):
+        rules = self.write("rules.json", "{not json")
+        code, _, err = run("secrets", self.root, "--rules", rules)
+        self.assertEqual(code, 2)
+        self.assertIn("not valid JSON", err)
+
+    def test_markdown_output(self):
+        self.write("env.txt", "KEY=AKIAZ7Q2LMN4PQRSTUVW")
+        _, out, _ = run("secrets", self.root, "--markdown")
+        self.assertIn("| severity |", out)
+
+    def test_rules_command_lists_builtins(self):
+        code, out, _ = run("rules")
+        self.assertEqual(code, 0)
+        self.assertIn("aws-access-key", out)
+
+
+class HeadersTests(TempTree):
+    GOOD = (
+        "HTTP/1.1 200 OK\n"
+        "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\n"
+        "Strict-Transport-Security: max-age=31536000; includeSubDomains\n"
+        "X-Content-Type-Options: nosniff\n"
+        "X-Frame-Options: DENY\n"
+        "Referrer-Policy: strict-origin-when-cross-origin\n"
+        "Permissions-Policy: camera=()\n"
+        "\n"
+    )
+
+    def test_clean_response_grades_a_and_exits_zero(self):
+        path = self.write("resp.txt", self.GOOD)
+        code, out, _ = run("headers", path)
+        self.assertEqual(code, 0)
+        self.assertIn("A (100/100)", out)
+
+    def test_high_severity_failure_exits_one(self):
+        path = self.write("resp.txt", "HTTP/1.1 200 OK\n\n")
+        code, out, err = run("headers", path)
+        self.assertEqual(code, 1)
+        self.assertIn("grade:", out)
+        self.assertIn("high-severity failure", err)
+
+    def test_json_output(self):
+        path = self.write("resp.txt", self.GOOD)
+        _, out, _ = run("headers", path, "--json")
+        payload = json.loads(out)
+        self.assertEqual(payload["grade"], "A")
+        self.assertEqual(payload["status"], 200)
+
+    def test_markdown_output(self):
+        path = self.write("resp.txt", "HTTP/1.1 200 OK\n\n")
+        _, out, _ = run("headers", path, "--markdown")
+        self.assertIn("| status |", out)
+
+    def test_missing_file_is_an_error(self):
+        code, _, err = run("headers", self.root / "nope.txt")
+        self.assertEqual(code, 2)
+        self.assertIn("no such file", err)
+
+    def test_non_response_text_is_an_error(self):
+        path = self.write("notes.txt", "just some notes")
+        code, _, err = run("headers", path)
+        self.assertEqual(code, 2)
+        self.assertIn("no HTTP status line", err)
+
+
 if __name__ == "__main__":
     unittest.main()
