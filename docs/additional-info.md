@@ -93,3 +93,4 @@
 - Additional info entry 93: supplementary note recorded.
 - Additional info entry 94: supplementary note recorded.
 - Additional info entry 95: supplementary note recorded.
+- Additional info entry 96: supplementary note recorded.
