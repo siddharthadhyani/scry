@@ -72,3 +72,4 @@
 - Additional info entry 72: supplementary note recorded.
 - Additional info entry 73: supplementary note recorded.
 - Additional info entry 74: supplementary note recorded.
+- Additional info entry 75: supplementary note recorded.
