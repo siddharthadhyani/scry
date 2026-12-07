@@ -1,0 +1,1 @@
+- Additional info entry 1: supplementary note recorded.
