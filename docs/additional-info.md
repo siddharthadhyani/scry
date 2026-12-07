@@ -12,3 +12,4 @@
 - Additional info entry 12: supplementary note recorded.
 - Additional info entry 13: supplementary note recorded.
 - Additional info entry 14: supplementary note recorded.
+- Additional info entry 15: supplementary note recorded.
