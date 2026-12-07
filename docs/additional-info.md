@@ -29,3 +29,4 @@
 - Additional info entry 29: supplementary note recorded.
 - Additional info entry 30: supplementary note recorded.
 - Additional info entry 31: supplementary note recorded.
+- Additional info entry 32: supplementary note recorded.
