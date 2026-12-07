@@ -23,3 +23,4 @@
 - Additional info entry 23: supplementary note recorded.
 - Additional info entry 24: supplementary note recorded.
 - Additional info entry 25: supplementary note recorded.
+- Additional info entry 26: supplementary note recorded.
