@@ -17,3 +17,4 @@
 - Additional info entry 17: supplementary note recorded.
 - Additional info entry 18: supplementary note recorded.
 - Additional info entry 19: supplementary note recorded.
+- Additional info entry 20: supplementary note recorded.
