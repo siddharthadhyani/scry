@@ -64,3 +64,4 @@
 - Additional info entry 64: supplementary note recorded.
 - Additional info entry 65: supplementary note recorded.
 - Additional info entry 66: supplementary note recorded.
+- Additional info entry 67: supplementary note recorded.
