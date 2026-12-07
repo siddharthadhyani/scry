@@ -84,3 +84,4 @@
 - Additional info entry 84: supplementary note recorded.
 - Additional info entry 85: supplementary note recorded.
 - Additional info entry 86: supplementary note recorded.
+- Additional info entry 87: supplementary note recorded.
