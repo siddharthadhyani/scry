@@ -39,3 +39,4 @@
 - Additional info entry 39: supplementary note recorded.
 - Additional info entry 40: supplementary note recorded.
 - Additional info entry 41: supplementary note recorded.
+- Additional info entry 42: supplementary note recorded.
