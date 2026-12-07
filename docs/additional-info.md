@@ -4,3 +4,4 @@
 - Additional info entry 4: supplementary note recorded.
 - Additional info entry 5: supplementary note recorded.
 - Additional info entry 6: supplementary note recorded.
+- Additional info entry 7: supplementary note recorded.
