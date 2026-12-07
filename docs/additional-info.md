@@ -56,3 +56,4 @@
 - Additional info entry 56: supplementary note recorded.
 - Additional info entry 57: supplementary note recorded.
 - Additional info entry 58: supplementary note recorded.
+- Additional info entry 59: supplementary note recorded.
